@@ -188,9 +188,10 @@ fun ExportScreen(state: AppState) {
             Panel("Load it in J_DSP", accent = Jdsp.LightBlue) {
                 (listOfNotNull(
                     "Copy band-ir-package.zip to the head unit.",
-                    "Convolver page → import the package. Check Low, Mid and High all load, then select Per-band.",
+                    if (o.threeWay) "Convolver page → import the package. Check Low, Mid and High all load, then select Per-band."
+                    else "Convolver page → import the package (2-way: Low and Mid only, no High). Check Low and Mid load, then select Per-band.",
                     "Set band-mode gain to 0 dB to reproduce this prediction.",
-                    "Keep the measured baseline: Low/Mid ${trimNumber(o.lowMidHz)} Hz, Mid/High ${trimNumber(o.midHighHz)} Hz, same slopes, PEQ, delays, polarity and gains. Mono bass and cross-channel routing off.",
+                    "Keep the measured baseline: Low/Mid ${trimNumber(o.lowMidHz)} Hz, ${if (o.threeWay) "Mid/High ${trimNumber(o.midHighHz)} Hz" else "2-way (3-way off)"}, same slopes, PEQ, delays, polarity and gains. Mono bass and cross-channel routing off.",
                     "Expect about %.0f ms of added latency. Check video, phone and navigation audio.".format(o.jdspLatencyMs),
                     "Don't normalise or realign the WAVs individually.",
                     "Re-measure both seats with the IRs active, and re-check the PEQ where the summed level rose.",

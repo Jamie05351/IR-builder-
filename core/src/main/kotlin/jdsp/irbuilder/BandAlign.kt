@@ -148,7 +148,8 @@ object BandAlign {
         val o = set.options
         val f = set.freqs
         align.timing.validate()
-        val pairs = AlignPair.entries.filter { if (it == AlignPair.LOW_MID) align.lowMid else align.midHigh }
+        // 2-way: there's no High band to align.
+        val pairs = AlignPair.entries.filter { if (it == AlignPair.LOW_MID) align.lowMid else align.midHigh && o.threeWay }
         val results = ArrayList<AlignResult>()
         // Low first, then High with Low's proposal applied, so each sees the other's final timing.
         var working = align.timing
@@ -163,7 +164,7 @@ object BandAlign {
             }
         }
         val proposals = results.mapNotNull { r -> r.proposal?.let { Triple(r.pair.moving, r.channel, it) } }
-        val t = assemble(align.timing, proposals)
+        val t = assemble(align.timing, proposals, o.branches)
         return BandAlignReport(f, results, t.offsetMs, t.timing, t.changes, t.error, align.timing)
     }
 
@@ -173,24 +174,25 @@ object BandAlign {
     /**
      * Applies [proposals] (band, side, new setting) to [original]. A negative delay becomes 0 with
      * every delay made later by the same amount; the result is rounded to J_DSP's 0.01 ms steps,
-     * or null with an error when it doesn't fit J_DSP's range.
+     * or null with an error when it doesn't fit J_DSP's range. Only the [bands] J_DSP plays are
+     * offset and range-checked: 2-way, High is silent, so its delay neither limits nor moves.
      */
-    fun assemble(original: JdspTiming, proposals: List<Triple<Band, Channel, BandSetting>>): Assembled {
+    fun assemble(original: JdspTiming, proposals: List<Triple<Band, Channel, BandSetting>>, bands: List<Band> = Band.BRANCHES): Assembled {
         val offset = (-(proposals.minOfOrNull { it.third.delayMs } ?: 0.0)).coerceAtLeast(0.0)
         var newTiming: JdspTiming? = original
         var error: String? = null
         if (proposals.isNotEmpty()) {
             var t = original
             for ((band, ch, p) in proposals) t = t.with(band, ch, p)
-            if (offset > 0) for (b in Band.BRANCHES) for (c in Channel.entries) {
+            if (offset > 0) for (b in bands) for (c in Channel.entries) {
                 val s = t.get(b, c)
                 t = t.with(b, c, s.copy(delayMs = s.delayMs + offset))
             }
-            for (b in Band.BRANCHES) for (c in Channel.entries) {
+            for (b in bands) for (c in Channel.entries) {
                 val s = t.get(b, c)
                 t = t.with(b, c, s.copy(delayMs = s.delayMs.roundTo(DELAY_STEP_MS)))
             }
-            if (Band.BRANCHES.any { b -> Channel.entries.any { c -> t.get(b, c).delayMs > DELAY_MAX_MS + 1e-6 } }) {
+            if (bands.any { b -> Channel.entries.any { c -> t.get(b, c).delayMs > DELAY_MAX_MS + 1e-6 } }) {
                 newTiming = null
                 error = "The proposals don't fit J_DSP's 0–$DELAY_MAX_MS ms delay range together. Align one pair at a time, or lower the largest delays first."
             } else newTiming = t
@@ -299,7 +301,8 @@ object BandAlign {
             return total / weights
         }
 
-        val others = Band.BRANCHES.flatMap { b -> Channel.entries.map { c -> b to c } }
+        // Only bands that play limit how early this one may go (2-way: not High).
+        val others = o.branches.flatMap { b -> Channel.entries.map { c -> b to c } }
             .filter { it != pair.moving to ch }
             .maxOf { (b, c) -> working.get(b, c).delayMs }
         val minDelay = -(DELAY_MAX_MS - others).coerceAtLeast(0.0).roundTo(DELAY_STEP_MS)

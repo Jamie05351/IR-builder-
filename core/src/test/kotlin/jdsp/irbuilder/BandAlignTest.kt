@@ -408,6 +408,68 @@ class PartialPhaseIrTest {
     }
 
     @Test
+    fun twoWayNeedsOnlyLowAndMidAndIgnoresTheMidHighSetting() {
+        // 2-way J_DSP: no Mid/High crossover. Its frequency is ignored (even one that 3-way would refuse).
+        val twoWay = o.copy(threeWay = false, midHighHz = 100.0)
+        twoWay.validate()
+        assertTrue(runCatching { twoWay.copy(threeWay = true).validate() }.isFailure)
+        val lowMid = files(kotlin.io.path.createTempDirectory("irb").toFile(), listOf(Band.LOW, Band.MID))
+        val scope = CheckScope.phaseIrs(lowMid, threeWay = false)
+        assertEquals(listOf(Crossover.LOW_MID), scope.crossovers)
+        assertTrue(scope.skipped.isEmpty())
+        val set = MeasurementSet.load(lowMid, twoWay, scope.crossovers.toSet())
+        assertTrue(set.groups.all { it.isComplete })
+        val c = Checks.run(set, scope)
+        assertTrue(c.canDesign, c.items.joinToString { it.title })
+        assertTrue(c.items.none { "Mid/High" in it.title || "Mid/High" in it.detail }, c.items.joinToString { "${it.title}: ${it.detail}" })
+        val d = Designer.design(set)
+        assertEquals(listOf(Crossover.LOW_MID), d.corrected[0])
+        assertTrue(d.report.warnings.none { "Mid/High not corrected" in it })
+        assertTrue(d.report.warnings.any { it.startsWith("2-way") })
+        for (ci in 0 until 2) assertTrue(isPureDelay(d.impulses[2][ci], twoWay.latencyFrames))
+        // The package is 2-way: Low and Mid only, no mid_high for J_DSP to match.
+        val m = Exporter.manifest(d)
+        assertTrue("mid_high" !in m["crossover_hz"].toString() && "\"low_mid\":150.0" in m["crossover_hz"].toString(), m.toString())
+        assertEquals("{\"low\":\"low.wav\",\"mid\":\"mid.wav\"}", m["files"].toString())
+        val out = kotlin.io.path.createTempDirectory("irb-2way").toFile()
+        val zip = Exporter.export(d, out)
+        val names = java.util.zip.ZipFile(zip).use { z -> z.entries().toList().map { it.name } }
+        assertTrue("low.wav" in names && "mid.wav" in names && "high.wav" !in names, names.toString())
+        // Band Align never tries High against Mid.
+        assertEquals(listOf("Low/Mid Band Align"), CheckScope.bandAlign(AlignOptions(), lowMid, threeWay = false).units.map { it.first })
+    }
+
+    @Test
+    fun twoWayHighDelayDoesNotLimitLowAndMid() {
+        // High (silent in 2-way) left at J_DSP's maximum delay; Low wants to be 1 ms earlier.
+        val t = JdspTiming(highL = BandSetting(BandAlign.DELAY_MAX_MS), highR = BandSetting(BandAlign.DELAY_MAX_MS))
+        val proposal = listOf(Triple(Band.LOW, Channel.L, BandSetting(-1.0)))
+        // 3-way: High would have to move past the maximum too, so it doesn't fit.
+        assertTrue(BandAlign.assemble(t, proposal).error != null)
+        // 2-way: Low and Mid move together by 1 ms, High is left as it is.
+        val two = BandAlign.assemble(t, proposal, listOf(Band.LOW, Band.MID))
+        assertEquals(null, two.error)
+        val r = two.timing!!
+        assertEquals(0.0, r.lowL.delayMs, 1e-9)
+        assertEquals(1.0, r.midL.delayMs, 1e-9)
+        assertEquals(1.0, r.lowR.delayMs, 1e-9)
+        assertEquals(BandAlign.DELAY_MAX_MS, r.highL.delayMs, 1e-9)
+        assertTrue(two.changes.none { it.band == Band.HIGH })
+    }
+
+    @Test
+    fun twoWaySkipsHighSweepsWithAWarning() {
+        val ms = files(kotlin.io.path.createTempDirectory("irb").toFile(), Band.BRANCHES)
+        val twoWay = o.copy(threeWay = false)
+        val scope = CheckScope.phaseIrs(ms, threeWay = false)
+        val set = MeasurementSet.load(ms, twoWay, scope.crossovers.toSet())
+        assertTrue(set.groups.all { Band.HIGH !in it.responses && it.isComplete })
+        val c = Checks.run(set, scope)
+        assertTrue(c.canDesign)
+        assertTrue(c.items.any { it.severity == Severity.WARNING && "High sweep(s) not used" in it.title }, c.items.joinToString { it.title })
+    }
+
+    @Test
     fun oneChannelOnlyLeavesTheOtherChannelAsDelay() {
         val ms = files(kotlin.io.path.createTempDirectory("irb").toFile(), Band.BRANCHES, channels = listOf(Channel.L))
         val d = Designer.design(MeasurementSet.load(ms, o))

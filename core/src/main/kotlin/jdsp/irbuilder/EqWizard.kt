@@ -175,7 +175,7 @@ object EqWizard {
                 warnings += "${g.key.label}: its band solos have no phase, so they can't be summed; import its Combined sweep instead"
                 null
             }
-            g.has(Band.BRANCHES) -> g.branchSum()
+            g.isComplete -> g.branchSum()
             g.responses.keys.any { it in Band.BRANCHES } -> { warnings += "${g.key.label}: not every band was swept, so its sum is partial"; g.branchSum() }
             else -> null
         }

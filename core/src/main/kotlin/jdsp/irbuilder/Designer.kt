@@ -158,7 +158,7 @@ object Designer {
     fun design(set: MeasurementSet): PhaseDesign {
         val o = set.options
         o.validate()
-        val checks = Checks.run(set, CheckScope.phaseIrs(set.measurements))
+        val checks = Checks.run(set, CheckScope.phaseIrs(set.measurements, o.threeWay))
         require(checks.canDesign) { "Fix the errors on the Checks page first: " + checks.items.first { it.severity == Severity.ERROR }.title }
         val f = set.freqs
         val n = f.size
@@ -170,7 +170,7 @@ object Designer {
         // Each channel corrects only the crossovers it has data for (both bands at some position);
         // everything else is left at zero phase, so those IRs are a pure delay.
         val corrected = Channel.entries.map { ch ->
-            Crossover.entries.filter { xo -> set.groups.any { it.key.channel == ch && !it.validationOnly && xo in it.crossovers() } }
+            o.crossoversInUse.filter { xo -> set.groups.any { it.key.channel == ch && !it.validationOnly && xo in it.crossovers() } }
         }
         for (ch in Channel.entries) {
             val ci = ch.ordinal
@@ -353,10 +353,11 @@ object Designer {
         }
         val warnings = ArrayList<String>()
         for (ch in Channel.entries) {
-            val missing = Crossover.entries - corrected[ch.ordinal].toSet()
-            if (missing.size == Crossover.entries.size) warnings += "${ch.label} channel: no measurements, so its IRs are a pure delay (no correction)."
+            val missing = o.crossoversInUse - corrected[ch.ordinal].toSet()
+            if (missing.size == o.crossoversInUse.size) warnings += "${ch.label} channel: no measurements, so its IRs are a pure delay (no correction)."
             else missing.forEach { warnings += "${ch.label} channel: ${it.label} not corrected (no ${it.lower.label}+${it.upper.label} sweeps)." }
         }
+        if (!o.threeWay) warnings += "2-way: there's no Mid/High crossover, so the High IR is a pure delay (J_DSP's High band is off)."
         warnings += "J_DSP's crossovers, PEQ, delays, polarity and gains must match the measured baseline exactly."
         warnings += "Mono bass and cross-channel routing must be off during measurement and playback."
         warnings += "These are predictions. Re-measure both seats with the IRs loaded before trusting the tune."

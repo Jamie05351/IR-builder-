@@ -121,7 +121,7 @@ class AppState(private var scope: CoroutineScope) {
      * from its own page (J_DSP's filters as set), so the sweeps are checked around those.
      */
     fun effectiveOptions(): DesignOptions = when (tool) {
-        Tool.CROSSOVER_FINDER -> options.copy(lowMidHz = finder.current.lowMidHz, midHighHz = finder.current.midHighHz)
+        Tool.CROSSOVER_FINDER -> options.copy(lowMidHz = finder.current.lowMidHz, midHighHz = finder.current.midHighHz, threeWay = finder.current.threeWay)
         // The EQ reads the whole fit range: the Stereo range is what sets how far files are read.
         // The EQ uses magnitude only, so files without phase are fine.
         Tool.EQ_WIZARD -> options.copy(irMode = jdsp.irbuilder.IrMode.STEREO, stereoMinHz = eq.minHz, stereoMaxHz = eq.maxHz, magnitudeOnly = true)
@@ -140,7 +140,7 @@ class AppState(private var scope: CoroutineScope) {
     /** Crossover Finder inputs changed: its result goes; the checks too if what they cover changed. */
     fun updateFinder(f: jdsp.irbuilder.FinderOptions) {
         val old = finder
-        if (f.crossovers != old.crossovers || f.current.lowMidHz != old.current.lowMidHz || f.current.midHighHz != old.current.midHighHz) {
+        if (f.crossovers != old.crossovers || f.current.lowMidHz != old.current.lowMidHz || f.current.midHighHz != old.current.midHighHz || f.current.threeWay != old.current.threeWay) {
             checks = null
             set = null
         }
@@ -298,11 +298,11 @@ class AppState(private var scope: CoroutineScope) {
 
     /** What the current tool requires of the measurements. */
     fun checkScope(): CheckScope = when {
-        tool == Tool.BAND_ALIGN -> CheckScope.bandAlign(align, measurements.toList())
+        tool == Tool.BAND_ALIGN -> CheckScope.bandAlign(align, measurements.toList(), options.threeWay)
         tool == Tool.CROSSOVER_FINDER -> CheckScope.crossoverFinder(finder, measurements.toList())
-        tool == Tool.EQ_WIZARD -> CheckScope.eqWizard(measurements.toList())
+        tool == Tool.EQ_WIZARD -> CheckScope.eqWizard(measurements.toList(), options.threeWay)
         options.irMode == jdsp.irbuilder.IrMode.STEREO -> CheckScope.STEREO
-        else -> CheckScope.phaseIrs(measurements.toList())
+        else -> CheckScope.phaseIrs(measurements.toList(), options.threeWay)
     }
 
     /**
@@ -327,7 +327,7 @@ class AppState(private var scope: CoroutineScope) {
         val o = options
         val a = align
         val (s, c, r) = withContext(Dispatchers.Default) {
-            val (s, c) = loadAndCheck(snapshot, o, CheckScope.bandAlign(a, snapshot))
+            val (s, c) = loadAndCheck(snapshot, o, CheckScope.bandAlign(a, snapshot, o.threeWay))
             Triple(s, c, if (c.canDesign) BandAlign.solve(s, a) else null)
         }
         if (inputsChangedSince(snapshot, o, a)) {
@@ -372,7 +372,7 @@ class AppState(private var scope: CoroutineScope) {
         val o = effectiveOptions()
         val e = eq
         val (s, c, r) = withContext(Dispatchers.Default) {
-            val (s, c) = loadAndCheck(snapshot, o, CheckScope.eqWizard(snapshot))
+            val (s, c) = loadAndCheck(snapshot, o, CheckScope.eqWizard(snapshot, o.threeWay))
             Triple(s, c, if (c.canDesign) jdsp.irbuilder.EqWizard.solve(s, e) else null)
         }
         if (inputsChangedSince(snapshot, o, e = e)) {
@@ -451,7 +451,7 @@ class AppState(private var scope: CoroutineScope) {
         val o = options
         val stereo = o.irMode == jdsp.irbuilder.IrMode.STEREO
         val (s, c, d) = withContext(Dispatchers.Default) {
-            val (s, c) = loadAndCheck(snapshot, o, if (stereo) CheckScope.STEREO else CheckScope.phaseIrs(snapshot))
+            val (s, c) = loadAndCheck(snapshot, o, if (stereo) CheckScope.STEREO else CheckScope.phaseIrs(snapshot, o.threeWay))
             // The phase IRs are designed on the measurements as taken: Band Align is a separate
             // tool, applied in J_DSP and re-measured before designing IRs.
             Triple(s, c, if (!c.canDesign) null else if (stereo) jdsp.irbuilder.StereoDesigner.design(s) else Designer.design(s))

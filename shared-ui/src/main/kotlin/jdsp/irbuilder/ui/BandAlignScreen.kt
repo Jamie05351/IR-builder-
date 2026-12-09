@@ -35,7 +35,8 @@ fun BandAlignScreen(state: AppState) {
         }
         Panel("J_DSP delays and polarity during the sweeps", accent = Jdsp.LightBlue) {
             Note("Enter exactly what J_DSP had when you measured (Alignment › DELAY page). Proposals are moves from these values, 0–${trimNumber(BandAlign.DELAY_MAX_MS)} ms in 0.01 ms steps.")
-            Note("Scored around the crossovers set on the Checks page: Low/Mid ${trimNumber(state.options.lowMidHz)} Hz, Mid/High ${trimNumber(state.options.midHighHz)} Hz. Check they match J_DSP.", Jdsp.LightBlue)
+            Note("Scored around the crossovers set on the Checks page: Low/Mid ${trimNumber(state.options.lowMidHz)} Hz" +
+                (if (state.options.threeWay) ", Mid/High ${trimNumber(state.options.midHighHz)} Hz" else " (2-way: no Mid/High)") + ". Check they match J_DSP.", Jdsp.LightBlue)
             TimingGrid(a.timing) { band, ch, delay, inverted ->
                 val s = a.timing.get(band, ch)
                 state.updateAlign(a.copy(timing = a.timing.with(band, ch, s.copy(delayMs = delay ?: s.delayMs, inverted = inverted ?: s.inverted))))
@@ -45,10 +46,10 @@ fun BandAlignScreen(state: AppState) {
         Panel("Run", accent = Jdsp.MGreen) {
             WrapRow(24.dp, Alignment.Bottom) {
                 Labeled("Low against Mid") { GlassSwitch(a.lowMid, { state.updateAlign(a.copy(lowMid = it)) }) }
-                Labeled("High against Mid") { GlassSwitch(a.midHigh, { state.updateAlign(a.copy(midHigh = it)) }) }
+                if (state.options.threeWay) Labeled("High against Mid") { GlassSwitch(a.midHigh, { state.updateAlign(a.copy(midHigh = it)) }) }
                 GlassButton(
                     "Find delays and polarity", { state.runAlign() }, accent = Jdsp.MGreen,
-                    enabled = state.alignError == null && (a.lowMid || a.midHigh) && state.measurements.isNotEmpty() && state.busy == null,
+                    enabled = state.alignError == null && (a.lowMid || a.midHigh && state.options.threeWay) && state.measurements.isNotEmpty() && state.busy == null,
                 )
             }
         }

@@ -238,6 +238,28 @@ class EqWizardTest {
     }
 
     @Test
+    fun twoWayLowAndMidSolosMakeTheWholeSum() {
+        val dir = createTempDirectory("eq").toFile()
+        val ms = ArrayList<Measurement>()
+        for (seat in Seat.entries) for (ch in Channel.entries) for (b in listOf(Band.LOW, Band.MID)) {
+            val file = File(dir, "${seat.name}_${ch.name}_${b.name}.txt")
+            Fixtures.writeRew(file, { hz -> Fixtures.band(b, hz, midHigh = 1e7) }, minHz = 20.14, maxHz = 20037.0)
+            ms += Measurement(file.path, seat, "c", ch, b, "ref-${ch.name}")
+        }
+        val e = EqOptions(minHz = 30.0, maxHz = 16000.0)
+        val d = DesignOptions(irMode = IrMode.STEREO, stereoMinHz = e.minHz, stereoMaxHz = e.maxHz, magnitudeOnly = true)
+        // 3-way: Low and Mid alone aren't a full system.
+        assertTrue(!Checks.run(MeasurementSet.load(ms, d, emptySet()), CheckScope.eqWizard(ms)).canDesign)
+        val two = d.copy(threeWay = false)
+        val scope = CheckScope.eqWizard(ms, threeWay = false)
+        val set = MeasurementSet.load(ms, two, emptySet())
+        val checks = Checks.run(set, scope)
+        assertTrue(checks.canDesign, checks.items.joinToString { "${it.title}: ${it.detail}" })
+        val r = EqWizard.solve(set, e)
+        assertTrue(r.warnings.none { "partial" in it }, r.warnings.joinToString())
+    }
+
+    @Test
     fun bandSolosWithoutPhaseAreNotSummed() {
         val dir = createTempDirectory("eq").toFile()
         val ms = ArrayList<Measurement>()

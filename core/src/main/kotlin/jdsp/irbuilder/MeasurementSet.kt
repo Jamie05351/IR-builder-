@@ -8,8 +8,11 @@ class LoadedGroup(
     val validationOnly: Boolean,
     val responses: Map<Band, LoadedResponse>,
     val measurements: Map<Band, Measurement>,
+    /** The branches J_DSP plays ([DesignOptions.branches]): Low/Mid/High, or Low/Mid when 2-way. */
+    val branches: List<Band> = Band.BRANCHES,
 ) {
-    val isComplete get() = has(Band.BRANCHES)
+    /** Every branch J_DSP plays was measured. */
+    val isComplete get() = has(branches)
 
     /** The crossovers this position can say something about: both of their bands were measured. */
     fun crossovers(): List<Crossover> = Crossover.entries.filter { it.lower in responses && it.upper in responses }
@@ -57,6 +60,8 @@ class MeasurementSet(
             val errors = ArrayList<LoadError>()
             val loaded = LinkedHashMap<GroupKey, MutableMap<Band, Pair<Measurement, LoadedResponse>>>()
             for (m in measurements) {
+                // 2-way: J_DSP has no High band, so High sweeps aren't read (the checks say so).
+                if (m.band != Band.COMBINED && m.band !in o.branches) continue
                 val key = GroupKey(m.seat, m.position.trim(), m.channel)
                 val r = try {
                     Importer.read(m, freqs, o.sampleRate, o.measurementSmoothing, requiredCoverageHz(m.band, o, crossovers), o.impulseWindowCycles, o.magnitudeOnly)
@@ -77,6 +82,7 @@ class MeasurementSet(
                     validationOnly = bands.values.any { it.first.validationOnly },
                     responses = bands.mapValues { it.value.second },
                     measurements = bands.mapValues { it.value.first },
+                    branches = o.branches,
                 )
             }.sortedBy { it.key }
             return MeasurementSet(o, freqs, groups, errors, measurements, crossovers)

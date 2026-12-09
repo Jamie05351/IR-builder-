@@ -48,9 +48,11 @@ fun ChecksScreen(state: AppState) {
             val finder = state.tool == jdsp.irbuilder.Tool.CROSSOVER_FINDER || state.tool == jdsp.irbuilder.Tool.EQ_WIZARD
             Note(if (state.tool == jdsp.irbuilder.Tool.EQ_WIZARD) "The EQ Wizard reads the fit range set on its own page." else if (finder) "The Crossover Finder takes J_DSP's crossovers from its own page; the sweeps are checked around them." else "Used by Band Align and Phase IRs. Enter the crossover corners J_DSP had during the sweeps: Band Align scores around them and the Phase IRs correct around them.")
             WrapRow(20.dp, Alignment.Bottom) {
+                // The Crossover Finder has its own 3-way switch with J_DSP's filters.
+                if (state.tool != jdsp.irbuilder.Tool.CROSSOVER_FINDER) Labeled("3-way") { GlassSwitch(o.threeWay, { set(o.copy(threeWay = it)) }) }
                 if (!finder) {
                     Labeled("Low/Mid crossover (Hz)") { NumberField(o.lowMidHz, { set(o.copy(lowMidHz = it)) }, accent = Jdsp.LowBand) }
-                    Labeled("Mid/High crossover (Hz)") { NumberField(o.midHighHz, { set(o.copy(midHighHz = it)) }, accent = Jdsp.HighBand) }
+                    if (o.threeWay) Labeled("Mid/High crossover (Hz)") { NumberField(o.midHighHz, { set(o.copy(midHighHz = it)) }, accent = Jdsp.HighBand) }
                 }
                 Labeled("Sample rate (impulse WAVs)") {
                     GlassDropdown(o.sampleRate, listOf(48000, 44100), { "$it Hz" }, { rate ->
@@ -59,6 +61,7 @@ fun ChecksScreen(state: AppState) {
                     })
                 }
             }
+            if (state.tool != jdsp.irbuilder.Tool.CROSSOVER_FINDER && !o.threeWay) Note("2-way: J_DSP has no Mid/High crossover, so Mid plays to the top and High is off. Only Low and Mid band solos are needed; High sweeps aren't used.", Jdsp.LightBlue)
             Text("Smoothing", color = Jdsp.TextDim, fontSize = 12.sp)
             WrapRow(10.dp, Alignment.CenterVertically) {
                 jdsp.irbuilder.MEASUREMENT_SMOOTHING_CHOICES.forEach { n ->
@@ -161,6 +164,9 @@ fun DesignScreen(state: AppState) {
                     "(crossovers and speakers) toward one arrival time at both seats, phase-only. It acts on every band alike, so it can't " +
                     "fix cancellation between bands at a crossover; use Band Align or Per-band for that. Uses the Combined sweeps " +
                     "(all bands playing), one per channel per position."
+                else if (!o.threeWay) "Phase-only crossover alignment, 2-way. Each band's IR has unity magnitude: tone stays with your PEQ. Near the Low/Mid " +
+                    "crossover, Low's and Mid's phase is adjusted so the software bands add coherently at both seats. Outside the " +
+                    "correction region the IRs are a pure common delay; with no Mid/High crossover the High IR is a pure delay."
                 else "Phase-only crossover alignment. Each band's IR has unity magnitude: tone stays with your PEQ. Near the Low/Mid and " +
                     "Mid/High crossovers, each band's phase is adjusted so the software bands add coherently at both seats. Outside the " +
                     "correction regions the IRs are a pure common delay.",
@@ -176,9 +182,10 @@ fun DesignScreen(state: AppState) {
         }
         if (!stereo) Panel("Existing J_DSP crossovers", accent = Jdsp.LowBand) {
             Note("Enter the corners J_DSP used for the sweeps. They place the correction regions and are written into the package; J_DSP asks you to acknowledge a mismatch with its own settings (±1 Hz). This program never changes the crossovers.")
-            WrapRow(20.dp) {
+            WrapRow(20.dp, Alignment.Bottom) {
+                Labeled("3-way") { GlassSwitch(o.threeWay, { set(o.copy(threeWay = it)) }) }
                 Labeled("Low/Mid (Hz)") { NumberField(o.lowMidHz, { set(o.copy(lowMidHz = it)) }, accent = Jdsp.LowBand) }
-                Labeled("Mid/High (Hz)") { NumberField(o.midHighHz, { set(o.copy(midHighHz = it)) }, accent = Jdsp.HighBand) }
+                if (o.threeWay) Labeled("Mid/High (Hz)") { NumberField(o.midHighHz, { set(o.copy(midHighHz = it)) }, accent = Jdsp.HighBand) }
             }
         }
         Panel("Correction limits", accent = Jdsp.Orange) {
@@ -209,7 +216,7 @@ fun DesignScreen(state: AppState) {
         state.optionsError?.let { Note("Settings: $it", Jdsp.MRed) }
         WrapRow(12.dp, Alignment.CenterVertically) {
             GlassButton("Calculate and preview", { state.calculate() }, accent = Jdsp.MGreen, enabled = state.optionsError == null && state.measurements.isNotEmpty() && state.busy == null)
-            GlassButton("Reset to defaults", { set(DesignOptions(lowMidHz = o.lowMidHz, midHighHz = o.midHighHz)) }, accent = Jdsp.TextDim)
+            GlassButton("Reset to defaults", { set(DesignOptions(lowMidHz = o.lowMidHz, midHighHz = o.midHighHz, threeWay = o.threeWay)) }, accent = Jdsp.TextDim)
         }
     }
 }
