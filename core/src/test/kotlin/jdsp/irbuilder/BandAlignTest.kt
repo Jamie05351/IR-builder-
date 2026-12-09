@@ -440,6 +440,24 @@ class PartialPhaseIrTest {
     }
 
     @Test
+    fun twoWayHighDelayDoesNotLimitLowAndMid() {
+        // High (silent in 2-way) left at J_DSP's maximum delay; Low wants to be 1 ms earlier.
+        val t = JdspTiming(highL = BandSetting(BandAlign.DELAY_MAX_MS), highR = BandSetting(BandAlign.DELAY_MAX_MS))
+        val proposal = listOf(Triple(Band.LOW, Channel.L, BandSetting(-1.0)))
+        // 3-way: High would have to move past the maximum too, so it doesn't fit.
+        assertTrue(BandAlign.assemble(t, proposal).error != null)
+        // 2-way: Low and Mid move together by 1 ms, High is left as it is.
+        val two = BandAlign.assemble(t, proposal, listOf(Band.LOW, Band.MID))
+        assertEquals(null, two.error)
+        val r = two.timing!!
+        assertEquals(0.0, r.lowL.delayMs, 1e-9)
+        assertEquals(1.0, r.midL.delayMs, 1e-9)
+        assertEquals(1.0, r.lowR.delayMs, 1e-9)
+        assertEquals(BandAlign.DELAY_MAX_MS, r.highL.delayMs, 1e-9)
+        assertTrue(two.changes.none { it.band == Band.HIGH })
+    }
+
+    @Test
     fun twoWaySkipsHighSweepsWithAWarning() {
         val ms = files(kotlin.io.path.createTempDirectory("irb").toFile(), Band.BRANCHES)
         val twoWay = o.copy(threeWay = false)

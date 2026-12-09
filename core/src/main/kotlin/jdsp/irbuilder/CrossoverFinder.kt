@@ -175,6 +175,9 @@ data class JdspCrossovers(
         slots(band).flatMap { JdspFilters.sections(get(it), it.highpass, fs) } +
             if (band == Band.LOW && subsonic) JdspFilters.subsonic(subsonicHz, subsonicBw2, fs) else emptyList()
 
+    /** The branches J_DSP plays: Low/Mid/High, or Low/Mid when 2-way (High silent). */
+    val branches: List<Band> get() = if (threeWay) Band.BRANCHES else listOf(Band.LOW, Band.MID)
+
     /** The crossover corners the sweeps are checked against (geometric mean of each pair). */
     val lowMidHz: Double get() = sqrt(lowLowpass.hz * midHighpass.hz)
     val midHighHz: Double get() = sqrt(midLowpass.hz * highHighpass.hz)
@@ -357,7 +360,7 @@ object CrossoverFinder {
             val b = working.get(s)
             if (a != b) FilterChange(s, a, b) else null
         }
-        val t = BandAlign.assemble(f.timing, proposals)
+        val t = BandAlign.assemble(f.timing, proposals, f.current.branches)
         return FinderReport(freqs, results, working, filterChanges, t.offsetMs, t.timing, t.changes, t.error)
     }
 
@@ -532,7 +535,7 @@ object CrossoverFinder {
 
         fun delayCandidates(ch: Channel, stepMs: Double): List<BandSetting> {
             val cur = timing.get(moving, ch)
-            val others = Band.BRANCHES.flatMap { b -> Channel.entries.map { c -> b to c } }.filter { it != moving to ch }.maxOf { (b, c) -> timing.get(b, c).delayMs }
+            val others = f.current.branches.flatMap { b -> Channel.entries.map { c -> b to c } }.filter { it != moving to ch }.maxOf { (b, c) -> timing.get(b, c).delayMs }
             val minDelay = -(BandAlign.DELAY_MAX_MS - others).coerceAtLeast(0.0)
             val lo = Math.ceil(minDelay / stepMs - 1e-9).toInt()
             val hi = Math.floor(BandAlign.DELAY_MAX_MS / stepMs + 1e-9).toInt()
