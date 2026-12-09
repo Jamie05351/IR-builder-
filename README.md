@@ -56,9 +56,11 @@ measurements; none runs another.
 
 If J_DSP runs Low/Mid only (Mid plays to the top, High off), switch off **3-way** on the Checks
 page (the Crossover Finder has its own 3-way switch). Then only Low and Mid band solos are needed
-by every tool: the Phase IRs correct Low/Mid and export High as a pure delay, Band Align aligns Low
-against Mid only, and the EQ Wizard sums Low + Mid as the full system. The Mid/High frequency is
-ignored, and any High sweeps are listed as unused rather than read.
+by every tool: the Phase IRs correct Low/Mid, Band Align aligns Low against Mid only, and the EQ
+Wizard sums Low + Mid as the full system. The Mid/High frequency is ignored, and any High sweeps are
+listed as unused rather than read. The Phase IR package is then 2-way: `low.wav` and `mid.wav`, with
+no High file and no `mid_high` in the manifest. J_DSP imports it (matching Low/Mid only) and keeps
+High silent in per-band mode without an IR; older J_DSP builds refuse it.
 
 ### Shared measurement handling
 

@@ -427,6 +427,14 @@ class PartialPhaseIrTest {
         assertTrue(d.report.warnings.none { "Mid/High not corrected" in it })
         assertTrue(d.report.warnings.any { it.startsWith("2-way") })
         for (ci in 0 until 2) assertTrue(isPureDelay(d.impulses[2][ci], twoWay.latencyFrames))
+        // The package is 2-way: Low and Mid only, no mid_high for J_DSP to match.
+        val m = Exporter.manifest(d)
+        assertTrue("mid_high" !in m["crossover_hz"].toString() && "\"low_mid\":150.0" in m["crossover_hz"].toString(), m.toString())
+        assertEquals("{\"low\":\"low.wav\",\"mid\":\"mid.wav\"}", m["files"].toString())
+        val out = kotlin.io.path.createTempDirectory("irb-2way").toFile()
+        val zip = Exporter.export(d, out)
+        val names = java.util.zip.ZipFile(zip).use { z -> z.entries().toList().map { it.name } }
+        assertTrue("low.wav" in names && "mid.wav" in names && "high.wav" !in names, names.toString())
         // Band Align never tries High against Mid.
         assertEquals(listOf("Low/Mid Band Align"), CheckScope.bandAlign(AlignOptions(), lowMid, threeWay = false).units.map { it.first })
     }

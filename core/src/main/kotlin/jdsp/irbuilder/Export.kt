@@ -15,8 +15,9 @@ import java.util.zip.ZipOutputStream
 
 /**
  * Writes the package J_DSP's convolver page imports (`BandIrPackage` / `BandIrManifest` in
- * SiphonDSP_J): format "siphondsp-band-ir" version 1, three stereo float32 WAVs, every file at
- * the ZIP root, names matching `[A-Za-z0-9_.-]+`.
+ * SiphonDSP_J): format "siphondsp-band-ir" version 1, three stereo float32 WAVs (two when 2-way:
+ * Low and Mid, with no High file and no mid_high), every file at the ZIP root, names matching
+ * `[A-Za-z0-9_.-]+`.
  */
 object Exporter {
     const val PACKAGE_NAME = "band-ir-package.zip"
@@ -49,10 +50,11 @@ object Exporter {
             put("latency_frames", o.latencyFrames)
             putJsonObject("crossover_hz") {
                 put("low_mid", o.lowMidHz)
-                put("mid_high", o.midHighHz)
+                // 2-way: J_DSP has no Mid/High corner to match, and the package has no High IR.
+                if (o.threeWay) put("mid_high", o.midHighHz)
             }
-            putJsonObject("files") { Band.BRANCHES.forEach { put(it.fileName, "${it.fileName}.wav") } }
-            putJsonObject("gain_db") { Band.BRANCHES.forEach { put(it.fileName, 0.0) } }
+            putJsonObject("files") { o.branches.forEach { put(it.fileName, "${it.fileName}.wav") } }
+            putJsonObject("gain_db") { o.branches.forEach { put(it.fileName, 0.0) } }
             put("common_gain_db", d.commonGainDb.round(4))
             put("design", json.encodeToJsonElement(o))
             put("measurement_topology", "software-band-solo; all physical speakers connected; shared stereo plant")
@@ -67,16 +69,16 @@ object Exporter {
             J_DSP band IR package (phase-only crossover alignment)
             ======================================================
 
-            Files: low.wav, mid.wav, high.wav (stereo float32, ${o.sampleRate} Hz, ${o.taps} taps),
-            manifest.json, report.json.
+            Files: ${o.branches.joinToString { "${it.fileName}.wav" }} (stereo float32, ${o.sampleRate} Hz, ${o.taps} taps),
+            manifest.json, report.json.${if (o.threeWay) "" else "\n            2-way: no Mid/High crossover, so there's no High IR (J_DSP keeps High silent)."}
 
             These IRs only change each band's phase near the crossovers so the software bands sum
             coherently at both seats. They do not change band magnitude, and contain no crossover.
 
             Loading in J_DSP
-            1. Convolver page: import this ZIP and check the Low, Mid and High slots all load.
+            1. Convolver page: import this ZIP and check the ${if (o.threeWay) "Low, Mid and High slots all load" else "Low and Mid slots load (2-way packages need a J_DSP that accepts them)"}.
             2. Select Per-band mode. Set band-mode gain to 0 dB to match the prediction.
-            3. Keep the measured baseline exactly: Low/Mid ${"%.1f".format(o.lowMidHz)} Hz, Mid/High ${"%.1f".format(o.midHighHz)} Hz,
+            3. Keep the measured baseline exactly: Low/Mid ${"%.1f".format(o.lowMidHz)} Hz, ${if (o.threeWay) "Mid/High %.1f Hz".format(o.midHighHz) else "2-way (3-way off)"},
                the same slopes, PEQ, delays, polarity, gains and headroom used for the sweeps.
             4. Mono bass and cross-channel routing must stay off.
             5. Added latency: about ${"%.0f".format(o.jdspLatencyMs)} ms (common IR delay ${o.latencyFrames} frames + J_DSP's
@@ -130,7 +132,9 @@ object Exporter {
         val entries = linkedMapOf<String, ByteArray>()
         entries["manifest.json"] = json.encodeToString(JsonObject.serializer(), manifest(d)).toByteArray()
         entries["report.json"] = json.encodeToString(DesignReport.serializer(), d.report).toByteArray()
+        // 2-way: Low and Mid only; J_DSP holds High silent without an IR.
         Band.BRANCHES.forEachIndexed { bi, b ->
+            if (b !in d.options.branches) return@forEachIndexed
             entries["${b.fileName}.wav"] = stereoFloatWav(d.options.sampleRate, d.impulses[bi][0], d.impulses[bi][1])
         }
         entries["README.txt"] = readme(d).toByteArray()
