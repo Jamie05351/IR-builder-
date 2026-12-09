@@ -68,6 +68,11 @@ data class DesignOptions(
     val lowMidHz: Double = 150.0,
     /** Existing J_DSP Mid/High crossover. Also defines where the second correction region sits. */
     val midHighHz: Double = 3500.0,
+    /**
+     * J_DSP is split 3-way (Low/Mid/High). Off is 2-way: no Mid/High crossover, Mid plays to the
+     * top and High is off, so only Low and Mid sweeps are needed and [midHighHz] is unused.
+     */
+    val threeWay: Boolean = true,
     /** Correction is fully active within this many octaves either side of each crossover. */
     val regionOctaves: Double = 1.0,
     /** Correction fades to zero over this many further octaves. */
@@ -110,26 +115,38 @@ data class DesignOptions(
 
     fun seatWeight(seat: Seat) = if (seat == Seat.DRIVER) driverWeight else passengerWeight
 
+    /** The software branches J_DSP plays: Low/Mid/High, or Low/Mid when 2-way. */
+    val branches: List<Band> get() = if (threeWay) Band.BRANCHES else listOf(Band.LOW, Band.MID)
+
+    /** The crossovers J_DSP has: both, or Low/Mid only when 2-way. */
+    val crossoversInUse: List<Crossover> get() = if (threeWay) Crossover.entries else listOf(Crossover.LOW_MID)
+
     /** Lowest frequency measurements must cover. */
     val analysisMinHz: Double get() = maxOf(10.0,
         if (irMode == IrMode.STEREO) minOf(lowMidHz / pow2(regionOctaves + fadeOctaves + 0.25), stereoMinHz / pow2(fadeOctaves + 0.25))
         else lowMidHz / pow2(regionOctaves + fadeOctaves + 0.25))
 
     /** Highest frequency measurements must cover. */
-    val analysisMaxHz: Double get() = minOf(sampleRate * 0.45,
-        if (irMode == IrMode.STEREO) maxOf(midHighHz * pow2(regionOctaves + fadeOctaves + 0.25), stereoMaxHz * pow2(fadeOctaves + 0.25))
-        else midHighHz * pow2(regionOctaves + fadeOctaves + 0.25))
+    val analysisMaxHz: Double get() = minOf(sampleRate * 0.45, maxOf(
+        // 2-way: the highest crossover is Low/Mid; at least two octaves above it so Band Align's
+        // scored region and the plots fit.
+        if (threeWay) midHighHz * pow2(regionOctaves + fadeOctaves + 0.25) else lowMidHz * pow2(maxOf(regionOctaves + fadeOctaves + 0.25, 2.0)),
+        if (irMode == IrMode.STEREO) stereoMaxHz * pow2(fadeOctaves + 0.25) else 0.0))
 
     /**
      * What reading and checking measurements needs (both tools): sample rate, crossovers, the
      * analysis range and measurement smoothing. The IR filter settings are left to [validate].
      */
     fun validateMeasurement() {
-        require(listOf(lowMidHz, midHighHz, regionOctaves, fadeOctaves).all { it.isFinite() }) { "Crossover and region settings must be finite numbers" }
+        require(listOf(lowMidHz, regionOctaves, fadeOctaves).all { it.isFinite() } && (!threeWay || midHighHz.isFinite())) { "Crossover and region settings must be finite numbers" }
         require(sampleRate == 44100 || sampleRate == 48000) { "Sample rate must be 44100 or 48000 Hz" }
         require(lowMidHz >= 20) { "Low/Mid crossover must be at least 20 Hz (J_DSP package rule)" }
-        require(midHighHz > lowMidHz * 2) { "Mid/High crossover must be more than an octave above Low/Mid" }
-        require(midHighHz < sampleRate * 0.4) { "Mid/High crossover is too close to Nyquist" }
+        if (threeWay) {
+            require(midHighHz > lowMidHz * 2) { "Mid/High crossover must be more than an octave above Low/Mid" }
+            require(midHighHz < sampleRate * 0.4) { "Mid/High crossover is too close to Nyquist" }
+        } else {
+            require(lowMidHz < sampleRate * 0.1) { "Low/Mid crossover is too high" }
+        }
         require(regionOctaves in 0.25..2.0) { "Correction region must be 0.25 to 2 octaves" }
         require(fadeOctaves in 0.1..1.5) { "Fade width must be 0.1 to 1.5 octaves" }
         require(measurementSmoothing in MEASUREMENT_SMOOTHING_CHOICES) { "Measurement smoothing must be none, 1/48, 1/24 or 1/12 octave" }
@@ -164,7 +181,7 @@ data class DesignOptions(
         // Stereo mode has no correction regions (its controls are hidden): only its own range counts.
         if (irMode == IrMode.STEREO) return
         val reach = regionOctaves + fadeOctaves
-        require(midHighHz * pow2(reach) <= sampleRate * 0.45) {
+        if (threeWay) require(midHighHz * pow2(reach) <= sampleRate * 0.45) {
             "The Mid/High correction region (crossover × 2^(region + fade)) must end below %.0f Hz: lower the region or fade width".format(sampleRate * 0.45)
         }
         require(lowMidHz / pow2(reach) >= 10.0) {
@@ -184,7 +201,8 @@ internal fun pow2(x: Double) = Math.pow(2.0, x)
  */
 fun requiredCoverageHz(band: Band, o: DesignOptions, inUse: Set<Crossover> = Crossover.entries.toSet()): ClosedFloatingPointRange<Double> {
     val lowMid = Crossover.LOW_MID in inUse
-    val midHigh = Crossover.MID_HIGH in inUse
+    // 2-way: there's no Mid/High crossover, so Mid isn't asked to reach above Low/Mid's region.
+    val midHigh = Crossover.MID_HIGH in inUse && o.threeWay
     if (band == Band.COMBINED && o.irMode == IrMode.STEREO) {
         // The stereo IR (and the EQ Wizard) read their whole range, fades included.
         return sweepable(maxOf(o.stereoMinHz / pow2(o.fadeOctaves), o.analysisMinHz)..minOf(o.stereoMaxHz * pow2(o.fadeOctaves), o.analysisMaxHz))

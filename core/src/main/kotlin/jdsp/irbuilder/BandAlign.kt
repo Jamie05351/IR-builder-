@@ -148,7 +148,8 @@ object BandAlign {
         val o = set.options
         val f = set.freqs
         align.timing.validate()
-        val pairs = AlignPair.entries.filter { if (it == AlignPair.LOW_MID) align.lowMid else align.midHigh }
+        // 2-way: there's no High band to align.
+        val pairs = AlignPair.entries.filter { if (it == AlignPair.LOW_MID) align.lowMid else align.midHigh && o.threeWay }
         val results = ArrayList<AlignResult>()
         // Low first, then High with Low's proposal applied, so each sees the other's final timing.
         var working = align.timing

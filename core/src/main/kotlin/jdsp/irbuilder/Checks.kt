@@ -65,8 +65,9 @@ data class CheckScope(
         /** Stereo IR: one Combined sweep per channel/position is all it uses. */
         val STEREO = CheckScope(listOf("Stereo IR" to setOf(Band.COMBINED)), strict = false, purpose = "the Stereo IR")
 
-        fun phaseIrs(measurements: List<Measurement>?): CheckScope {
-            val (used, skipped) = Crossover.entries.partition { xo ->
+        /** 2-way ([threeWay] off): only Low/Mid exists, so Mid/High is neither corrected nor reported missing. */
+        fun phaseIrs(measurements: List<Measurement>?, threeWay: Boolean = true): CheckScope {
+            val (used, skipped) = Crossover.entries.filter { threeWay || it == Crossover.LOW_MID }.partition { xo ->
                 val outer = if (xo == Crossover.LOW_MID) Band.LOW else Band.HIGH
                 measurements == null || measurements.any { it.band == outer }
             }
@@ -99,12 +100,14 @@ data class CheckScope(
         const val EQ_PURPOSE = "the EQ Wizard"
 
         /** EQ Wizard: each side's Combined sweeps, or its band solos summed when there are none. */
-        fun eqWizard(measurements: List<Measurement>?): CheckScope =
+        /** 2-way ([threeWay] off): Low and Mid solos make the full sum. */
+        fun eqWizard(measurements: List<Measurement>?, threeWay: Boolean = true): CheckScope =
             if (measurements == null || measurements.any { it.band == Band.COMBINED }) CheckScope(listOf("EQ" to setOf(Band.COMBINED)), strict = false, purpose = EQ_PURPOSE)
-            else CheckScope(listOf("EQ" to Band.BRANCHES.toSet()), strict = false, purpose = EQ_PURPOSE)
+            else CheckScope(listOf("EQ" to (if (threeWay) Band.BRANCHES else listOf(Band.LOW, Band.MID)).toSet()), strict = false, purpose = EQ_PURPOSE)
 
-        fun bandAlign(a: AlignOptions, measurements: List<Measurement>? = null): CheckScope {
-            val enabled = AlignPair.entries.filter { if (it == AlignPair.LOW_MID) a.lowMid else a.midHigh }
+        /** 2-way ([threeWay] off): there's no High band, so High against Mid is never aligned. */
+        fun bandAlign(a: AlignOptions, measurements: List<Measurement>? = null, threeWay: Boolean = true): CheckScope {
+            val enabled = AlignPair.entries.filter { if (it == AlignPair.LOW_MID) a.lowMid else a.midHigh && threeWay }
             val (used, skipped) = enabled.partition { p -> measurements == null || measurements.any { it.band == p.moving } }
             return CheckScope(
                 used.map { "${it.label} Band Align" to setOf(it.moving, Band.MID) },
@@ -143,9 +146,11 @@ object Checks {
         // EQ Wizard without Combined sweeps and without full Low/Mid/High sets: most likely full-range
         // sweeps tagged with a band (a name without "combined" takes the default band).
         if (scope.purpose == CheckScope.EQ_PURPOSE && set.measurements.none { it.band == Band.COMBINED } &&
-            set.measurements.groupBy { GroupKey(it.seat, it.position.trim(), it.channel) }.values.none { ms -> Band.BRANCHES.all { b -> ms.any { it.band == b } } }) {
+            set.measurements.groupBy { GroupKey(it.seat, it.position.trim(), it.channel) }.values.none { ms -> o.branches.all { b -> ms.any { it.band == b } } }) {
             val tags = set.measurements.map { it.band }.distinct().joinToString("/") { it.label }
-            err("No full-system sweeps for the EQ Wizard", "Your files are tagged $tags. If they are full-range sweeps (all bands playing), set their Band to Combined on the Measurements page. Otherwise import Low, Mid and High solos for each position so they can be summed.")
+            val solos = if (o.threeWay) "Low, Mid and High" else "Low and Mid"
+            err("No full-system sweeps for the EQ Wizard", "Your files are tagged $tags. If they are full-range sweeps (all bands playing), set their Band to Combined on the Measurements page. Otherwise import $solos solos for each position so they can be summed." +
+                if (o.threeWay && set.measurements.none { it.band == Band.HIGH }) " If J_DSP has no Mid/High crossover, switch off 3-way on the Checks page." else "")
             return CheckResult(items, emptyList())
         }
         if (combinedOnly && scope.requiredBands.isEmpty()) {
@@ -160,20 +165,27 @@ object Checks {
         if (scope.requiredBands.isEmpty()) {
             err(if (finding) "Nothing to search" else if (aligning) "Nothing to align" else "Nothing to correct", when {
                 !aligning -> "Import Low+Mid or Mid+High band-solo sweeps."
-                scope.skipped.isEmpty() -> if (finding) "Switch on Low/Mid, Mid/High or both." else "Switch on Low against Mid, High against Mid, or both."
+                scope.skipped.isEmpty() -> if (!o.threeWay) (if (finding) "Switch on Low/Mid." else "Switch on Low against Mid (J_DSP is set 2-way, so there's no High band).")
+                    else if (finding) "Switch on Low/Mid, Mid/High or both." else "Switch on Low against Mid, High against Mid, or both."
                 else -> "None of the switched-on pairs has sweeps for its bands."
             })
             return CheckResult(items.sortedBy { it.severity.ordinal }, emptyList())
         }
         for (e in set.loadErrors) err("Cannot use ${MeasurementSet.fileName(e.measurement)}", e.message)
+        val unused = set.measurements.filter { it.band != Band.COMBINED && it.band !in o.branches }
+        if (unused.isNotEmpty()) {
+            warn("${unused.size} High sweep(s) not used: J_DSP is set 2-way", unused.take(4).joinToString { MeasurementSet.fileName(it) } + (if (unused.size > 4) " and ${unused.size - 4} more" else "") +
+                ". With no Mid/High crossover there's no High band. Switch on 3-way on the Checks page if J_DSP has one, or retag these files.")
+        }
 
         // Timing references: each channel's sweeps must share one unchanged reference, or the
         // band-to-band phase the designer aligns is meaningless.
         // Magnitude only (the EQ Wizard): a Combined sweep is used on its own, so it needs no
         // reference; band solos at a position without one are summed, so theirs still must match.
         val withCombined = set.measurements.filter { it.band == Band.COMBINED }.map { GroupKey(it.seat, it.position.trim(), it.channel) }.toSet()
-        val timed = if (!o.magnitudeOnly) set.measurements
-            else set.measurements.filter { it.band != Band.COMBINED && GroupKey(it.seat, it.position.trim(), it.channel) !in withCombined }
+        val read = set.measurements.filter { it.band == Band.COMBINED || it.band in o.branches }
+        val timed = if (!o.magnitudeOnly) read
+            else read.filter { it.band != Band.COMBINED && GroupKey(it.seat, it.position.trim(), it.channel) !in withCombined }
         for (ch in Channel.entries) {
             val refs = timed.filter { it.channel == ch }.map { it.timingReference.trim() }.toSet()
             if (refs.size > 1) {
@@ -187,7 +199,7 @@ object Checks {
 
         // Group completeness and consistency.
         val needed = Band.BRANCHES.filter { it in scope.requiredBands }
-        for ((key, ms) in set.measurements.groupBy { GroupKey(it.seat, it.position.trim(), it.channel) }) {
+        for ((key, ms) in read.groupBy { GroupKey(it.seat, it.position.trim(), it.channel) }) {
             val bands = ms.map { it.band }.toSet()
             for ((unit, unitBands) in scope.units) {
                 val missing = Band.BRANCHES.filter { it in unitBands && it !in bands }
@@ -205,7 +217,7 @@ object Checks {
             val bands = scope.requiredBands
             for (seat in Seat.entries) for (ch in Channel.entries) {
                 if (set.groups.none { it.key.seat == seat && it.key.channel == ch && usable(it, bands) }) {
-                    err("No design data: ${seat.label} ${ch.label}", "Need at least one complete Low/Mid/High triplet that is not validation-only.")
+                    err("No design data: ${seat.label} ${ch.label}", "Need at least one complete ${o.branches.joinToString("/") { it.label }} set that is not validation-only.")
                 }
             }
         } else if (scope.units.none { (_, bands) -> set.groups.any { usable(it, bands) } }) {
@@ -239,14 +251,14 @@ object Checks {
             if (present.size >= 2 && centroids.zipWithNext().any { (a, b) -> a >= b }) {
                 warn("${g.key.label}: band order looks wrong", "Energy centres: " + present.zip(centroids).joinToString { (b, c) -> "${b.label} %.0f Hz".format(c) } + ". Check the band tags.")
             }
-            for (xo in Crossover.entries) {
+            for (xo in o.crossoversInUse) {
                 if (xo.lower !in g.responses || xo.upper !in g.responses) continue
                 val hz = xo.hz(o)
                 val a = levelNear(g.branch(xo.lower), freqs, hz)
                 val b = levelNear(g.branch(xo.upper), freqs, hz)
                 if (abs(a - b) > 15) warn("${g.key.label}: ${xo.label} levels far apart", "${xo.lower.label} %.1f dB vs ${xo.upper.label} %.1f dB at %.0f Hz. Check the crossover frequency you entered, band tags, gains or mutes.".format(a, b, hz))
             }
-            // A Combined sweep plays every band, so it can only be checked against all three.
+            // A Combined sweep plays every band, so it can only be checked against all of them.
             // (Only with phase: without it the two can't be compared.)
             if (g.isComplete && g.responses.values.all { it.hasPhase }) g.responses[Band.COMBINED]?.let { combined ->
                 val sum = g.branchSum()

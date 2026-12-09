@@ -408,6 +408,42 @@ class PartialPhaseIrTest {
     }
 
     @Test
+    fun twoWayNeedsOnlyLowAndMidAndIgnoresTheMidHighSetting() {
+        // 2-way J_DSP: no Mid/High crossover. Its frequency is ignored (even one that 3-way would refuse).
+        val twoWay = o.copy(threeWay = false, midHighHz = 100.0)
+        twoWay.validate()
+        assertTrue(runCatching { twoWay.copy(threeWay = true).validate() }.isFailure)
+        val lowMid = files(kotlin.io.path.createTempDirectory("irb").toFile(), listOf(Band.LOW, Band.MID))
+        val scope = CheckScope.phaseIrs(lowMid, threeWay = false)
+        assertEquals(listOf(Crossover.LOW_MID), scope.crossovers)
+        assertTrue(scope.skipped.isEmpty())
+        val set = MeasurementSet.load(lowMid, twoWay, scope.crossovers.toSet())
+        assertTrue(set.groups.all { it.isComplete })
+        val c = Checks.run(set, scope)
+        assertTrue(c.canDesign, c.items.joinToString { it.title })
+        assertTrue(c.items.none { "Mid/High" in it.title || "Mid/High" in it.detail }, c.items.joinToString { "${it.title}: ${it.detail}" })
+        val d = Designer.design(set)
+        assertEquals(listOf(Crossover.LOW_MID), d.corrected[0])
+        assertTrue(d.report.warnings.none { "Mid/High not corrected" in it })
+        assertTrue(d.report.warnings.any { it.startsWith("2-way") })
+        for (ci in 0 until 2) assertTrue(isPureDelay(d.impulses[2][ci], twoWay.latencyFrames))
+        // Band Align never tries High against Mid.
+        assertEquals(listOf("Low/Mid Band Align"), CheckScope.bandAlign(AlignOptions(), lowMid, threeWay = false).units.map { it.first })
+    }
+
+    @Test
+    fun twoWaySkipsHighSweepsWithAWarning() {
+        val ms = files(kotlin.io.path.createTempDirectory("irb").toFile(), Band.BRANCHES)
+        val twoWay = o.copy(threeWay = false)
+        val scope = CheckScope.phaseIrs(ms, threeWay = false)
+        val set = MeasurementSet.load(ms, twoWay, scope.crossovers.toSet())
+        assertTrue(set.groups.all { Band.HIGH !in it.responses && it.isComplete })
+        val c = Checks.run(set, scope)
+        assertTrue(c.canDesign)
+        assertTrue(c.items.any { it.severity == Severity.WARNING && "High sweep(s) not used" in it.title }, c.items.joinToString { it.title })
+    }
+
+    @Test
     fun oneChannelOnlyLeavesTheOtherChannelAsDelay() {
         val ms = files(kotlin.io.path.createTempDirectory("irb").toFile(), Band.BRANCHES, channels = listOf(Channel.L))
         val d = Designer.design(MeasurementSet.load(ms, o))
